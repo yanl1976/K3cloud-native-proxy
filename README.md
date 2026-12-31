@@ -14,11 +14,11 @@
         │  （网关只映射 5993，其他端口不可用）
         ▼
 公网 nginx（<PROXY_LAN_IP>，5993 站点 /etc/nginx/sites-available/default）
-  ├─ 白名单路径  → http://<UPSTREAM_IP>/k3cloud/...（星空内网 IIS）
+  ├─ 白名单路径  → http://<UPSTREAM_IP>:8899/k3cloud/...（星空内网 IIS）
   └─ 其他路径    → 444（或保留现有中转/业务）
         │
         ▼
-星空内网 IIS（<UPSTREAM_IP>:80）
+星空内网 IIS（<UPSTREAM_IP>:8899）
   /k3cloud/xmobile/*、/k3cloud/mobile/*、静态资源、Mobile3rdPort 接口
 ```
 
@@ -38,7 +38,7 @@
 
 ## 关键事实（2026-12-31 只读核对 + 11:55 部署）
 
-- 公网 nginx <PROXY_LAN_IP> 可直连星空内网 `http://<UPSTREAM_IP>/k3cloud/`（HTTP 200，约 3~20ms）；旧的 `<UPSTREAM_LEGACY_IP>:6688` 已不可达。
+- 公网 nginx <PROXY_LAN_IP> 可直连星空内网 `http://<UPSTREAM_IP>:8899/k3cloud/`（HTTP 200，约 3~20ms）；旧的 `<UPSTREAM_LEGACY_IP>:6688` 已不可达。公网 8899 原为防火墙直接 DNAT 到 `<UPSTREAM_IP>:8899`，暴露面过大，现统一改为经 <PROXY_SHORT> 的 5993 白名单反代访问内网 `<UPSTREAM_IP>:8899`。
 - 上游 `xmobile/index.html`、`mobile/k3cloud.html`、`xmobile/cloud.html` 均返回 200；上游接受任意合法 Host（实测 `<PUBLIC_DOMAIN>:5993`、`127.0.0.1:5994`、`<UPSTREAM_IP>` 均 200）。
 - 上游统一下发 `X-Frame-Options: DENY` 及自带的 `X-Content-Type-Options`/`X-XSS-Protection`/`Referrer-Policy`，反代层统一隐藏后由 `k3cloud-native-headers.conf` 下发一套（`X-Frame-Options: ALLOWALL`）。
 - 上游 `LoadData` 等响应中存在 `http://<UPSTREAM_IP>/k3cloud/` 形式的内网绝对地址，需 `sub_filter` 改写为公网地址。
