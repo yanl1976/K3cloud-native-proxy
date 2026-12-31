@@ -11,9 +11,9 @@
 ```
 云之家 App / 数据中心地址
   http://<PUBLIC_DOMAIN>:5993/K3Cloud/...
-        │  （网关只映射 5993）
+        │  （网关只映射 5993，其他端口不可用）
         ▼
-公网 nginx（<PROXY_LAN_IP>，新配置独立站点/端口）
+公网 nginx（<PROXY_LAN_IP>，5993 站点 /etc/nginx/sites-available/default）
   ├─ 白名单路径  → http://<UPSTREAM_IP>/k3cloud/...（星空内网 IIS）
   └─ 其他路径    → 444（或保留现有中转/业务）
         │
@@ -28,25 +28,26 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `deploy/nginx/sites/k3cloud-native-test.conf` | 测试端口 5994 的 server 块（不动 5993/8899） |
 | `deploy/nginx/snippets/k3cloud-native-routes.conf` | 路径白名单（全部来自 IIS 8899 日志中云之家客户端真实请求） |
-| `deploy/nginx/snippets/k3cloud-native-proxy.conf` | 上游反代、响应头处理、内网地址改写、限流 |
+| `deploy/nginx/snippets/k3cloud-native-proxy.conf` | 上游反代、方法限制、响应头处理、内网地址改写、限流 |
 | `deploy/nginx/snippets/k3cloud-native-headers.conf` | 允许云之家 WebView/iframe 嵌入的响应头 |
-| `scripts/verify.sh` | 冒烟验证（白名单/非白名单/响应头/地址改写） |
+| `scripts/verify.sh` | 冒烟验证（白名单/非白名单/响应头/地址改写/方法限制） |
 | `docs/路径白名单与证据.md` | 白名单逐条依据与统计 |
 | `docs/方案设计与差异.md` | 与旧中转方案对比、风险与待验证项 |
-| `docs/部署与回滚.md` | <PROXY_LAN_IP> 测试端口部署、真机验证、切 5993、回滚步骤 |
+| `docs/部署与回滚.md` | 5993 实际部署记录、备份/回滚、真机验证清单 |
 
-## 关键事实（2026-12-31 只读核对）
+## 关键事实（2026-12-31 只读核对 + 11:55 部署）
 
-- 公网 nginx <PROXY_LAN_IP> 可直连星空内网 `http://<UPSTREAM_IP>/k3cloud/`（HTTP 200，约 20ms）；旧的 `<UPSTREAM_LEGACY_IP>:6688` 已不可达。
-- 上游 `xmobile/index.html`、`mobile/k3cloud.html`、`xmobile/cloud.html` 均返回 200；`Host: <PUBLIC_DOMAIN>:5993` 可被上游接受。
-- 上游统一下发 `X-Frame-Options: DENY`，反代层必须隐藏并重写为允许嵌入。
+- 公网 nginx <PROXY_LAN_IP> 可直连星空内网 `http://<UPSTREAM_IP>/k3cloud/`（HTTP 200，约 3~20ms）；旧的 `<UPSTREAM_LEGACY_IP>:6688` 已不可达。
+- 上游 `xmobile/index.html`、`mobile/k3cloud.html`、`xmobile/cloud.html` 均返回 200；上游接受任意合法 Host（实测 `<PUBLIC_DOMAIN>:5993`、`127.0.0.1:5994`、`<UPSTREAM_IP>` 均 200）。
+- 上游统一下发 `X-Frame-Options: DENY` 及自带的 `X-Content-Type-Options`/`X-XSS-Protection`/`Referrer-Policy`，反代层统一隐藏后由 `k3cloud-native-headers.conf` 下发一套（`X-Frame-Options: ALLOWALL`）。
 - 上游 `LoadData` 等响应中存在 `http://<UPSTREAM_IP>/k3cloud/` 形式的内网绝对地址，需 `sub_filter` 改写为公网地址。
-- <PROXY_LAN_IP> 的 5993 与 8899 站点当前均处于 `# nc-off-proxy`（`return 444`）停用状态（nginx-console 于 2026-12-30 23:46 操作），新方案不改动这两处，先起 5994 测试端口验证。
+- 网关只映射 5993，因此未使用 5994 测试站点，直接在 5993 server 块内、扩展名/敏感路径正则**之前** `include /etc/nginx/snippets/k3cloud-native-routes.conf;`。
+- 2026-12-31 11:55 已完成 5993 部署，原配置备份在 `/etc/nginx/sites-available/default.bak.k3native-20261231-115527`；`scripts/verify.sh http://127.0.0.1:5993` 全部 PASS。
+- <PROXY_LAN_IP> 的 8899 站点仍处于 `# nc-off-proxy`（`return 444`）停用状态；但公网 `<PUBLIC_DOMAIN>:8899` 仍返回 200 且直出 IIS 响应头，说明网关 8899 映射并未指向 <PROXY_LAN_IP> 的 8899 站点（需另行在网关/星空侧确认）。
 
 ## 下一步
 
-1. 在 <PROXY_LAN_IP> 安装测试站点（5994）并 `nginx -t && reload`，用 `scripts/verify.sh` 验证白名单与响应头。
-2. 用一张真实待办在 5994 验证原生页加载、免登、附件、审批提交（需用户配合触发待办；网关只映射 5993，手机端真机验证需切 5993 或临时映射）。
-3. 验证通过后，再把白名单 location 合入 5993（替换原 `location /` 的中转/停用状态），真机复验；回滚用备份恢复。
+1. 用一张真实待办在云之家真机验证：原生页加载、免登（`ticket`）、表单/明细、附件、审批通过/驳回/终止、Cookie。
+2. 观察 `/var/log/nginx/plm-web.access.log` 与 `/var/log/nginx/k3cloud-native.access.log` 的 444 记录，确认无正常路径误杀后再补白名单。
+3. 验证稳定后，与用户确认是否清理 8899 公网映射、停用 <OTHER_APP_A_HOST> 旧中转。
