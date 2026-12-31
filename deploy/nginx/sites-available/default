@@ -1,0 +1,399 @@
+##
+# 统一反向代理入口
+#
+#   /plm/     -> 看板            <OTHER_APP_A_HOST>:3130
+#   /plmapi/  -> PLM 接口        <OTHER_APP_A_HOST>:3100
+#   /GL/      -> 锅炉智能管控平台  <OTHER_APP_B_HOST>:8118
+#   /GLapi/   -> 新电物联 H5      <OTHER_APP_B_HOST>:8119 (后端 /app/)
+#   /K3cloud/ -> 星空移动审批页白名单  <UPSTREAM_IP>:8899 (见下方 4 条标准代理)
+#
+# 安全策略：
+#   1) 只放行白名单路径；/console/ 与未声明路径一律 return 444（控制台只在 8443）
+#   2) 星空 4 条 location 内联 proxy_pass，由 nginx-console「反向代理」统一管理
+#   3) 前端绝对路径 + Vue Router base 由 sub_filter 就地改写为子路径前缀
+#   4) 禁止非常规 HTTP 方法；隐藏 nginx 版本
+#   5) 单 IP 限流 + 并发限制；安全响应头
+##
+server {
+	listen 5993 default_server;
+	listen [::]:5993 default_server;
+	server_name _;
+
+	server_tokens off;
+
+	access_log /var/log/nginx/plm-web.access.log;
+
+	error_log  /var/log/nginx/plm-web.error.log;
+
+	client_max_body_size 20m;
+
+	# 并发上限：外部用户经网关 SNAT 后共享同一个 key，实际是全站总并发。
+	limit_conn conn_per_ip 500;
+
+	include /etc/nginx/snippets/security-headers.conf;
+
+	proxy_hide_header X-Powered-By;
+	proxy_hide_header X-AspNet-Version;
+	proxy_hide_header X-AspNetMvc-Version;
+
+	# 上游 5xx 不再原样透出，避免泄露上游堆栈与内网地址
+	proxy_intercept_errors on;
+	error_page 500 502 503 504 = @nc_err;
+
+	if ($request_method !~ ^(GET|HEAD|POST|PUT|DELETE|OPTIONS)$) {
+		return 444;
+	}
+
+	# Host 头合法性校验：$http_host 会进入上游 Host 与 sub_filter 替换内容，
+	# 含引号/尖括号/空白时可造成内容注入，直接拒绝。
+	if ($nc_bad_host) {
+		return 400;
+	}
+
+	# ==================== 反工具指纹 ====================
+	# 命中扫描器/自动化工具的 User-Agent 直接静默断开
+	if ($nc_bad_ua) {
+		return 444;
+	}
+
+	# ==================== 星空原生移动审批页白名单反代（标准可管理代理） ====================
+	# 必须在下面的扩展名/敏感路径正则 location 之前声明，
+	# 否则 /K3Cloud/mobile/dForm.aspx 会先被 aspx 正则拦截为 444。
+	# 每个 location 直接内联 proxy_pass（上游 <UPSTREAM_IP>:8899），
+	# nginx-console「反向代理（内网端口）」据此识别，可逐条关闭/启用/编辑/删除；
+	# 其余反代参数统一在 snippets/k3cloud-native-proxy.conf 中维护。
+	# 白名单依据见 K3cloud-native-proxy 仓库 docs/路径白名单与证据.md。
+
+	# 1) 页面入口：xmobile 新框架 + mobile 旧框架（含 k3cloud.html / dForm.aspx / Handler）
+	location ~* ^/K3cloud/(xmobile|mobile)/ {
+		proxy_pass http://<UPSTREAM_IP>:8899;
+		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
+	}
+
+	# 2) 公共静态资源：js/mobile、images/mobile、images/biz
+	location ~* ^/K3cloud/(js/mobile|images/(mobile|biz))/ {
+		proxy_pass http://<UPSTREAM_IP>:8899;
+		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
+	}
+
+	# 3) 移动平台登录态/路由两个 .kdma 接口（精确路径）
+	location ~* ^/K3cloud/Kingdee\.BOS\.Web\.HTML\.Mobile\.Mobile3rdPort\.(IsLoginVaildCookieTip|GetTranferRouteInfo),Kingdee\.BOS\.Web\.HTML\.kdma$ {
+		proxy_pass http://<UPSTREAM_IP>:8899;
+		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
+	}
+
+	# 4) 登录页数据中心/语言 + 云之家数据中心校验/登录校验接口（精确路径，.kdsvc）
+	location ~* ^/K3cloud/Kingdee\.(BOS\.WebApi\.ServicesStub\.MCService\.GetDataCenterList|BOS\.ServiceFacade\.ServicesStub\.Account\.AccountService\.(GetDataCenterList|GetDataCenterLoginLanguages)|BOS\.ServiceFacade\.ServicesStub\.DataCenterService\.(GetProductVersion|GetProductEdition)|BOS\.WebApi\.ServicesStub\.AuthService\.ValidateUser|K3\.Mobile\.WebApi\.ServicesStub\.Services\.LightAppMsgService\.InitLightAppConfig)\.common\.kdsvc$ {
+		proxy_pass http://<UPSTREAM_IP>:8899;
+		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
+	}
+
+	# 浏览器自动请求的 favicon：直接 204，避免刷 444 日志
+	location = /favicon.ico {
+		access_log off;
+		return 204;
+	}
+
+	# ==================== 反扫描路径 ====================
+	# 只匹配根级路径，不影响 /GL/ /GLapi/ /plm/ 等前缀业务
+	location ~* \.(php|asp|aspx|jsp|cgi|do|action)$ {
+		return 444;
+	}
+	# 只拦明确的敏感点文件，不再用 ^/\. 通吃——否则会把 ACME 的
+	# /.well-known/ 一并拦掉，将来签发证书必然失败
+	location ~* ^/(wp-|\.(git|svn|hg|env|DS_Store|bak|old|sql|swp)|phpmyadmin|adminer|cgi-bin|actuator|druid|solr|jenkins|owa|ecp|autodiscover|boaform|hnap|gponform|vendor/(phpunit|composer)|admin|manager|shell|install|setup|hnap1) {
+		return 444;
+	}
+
+	# ACME 目录预留（当前无证书，文件不存在时返回 404 而不是 444）
+	location ^~ /.well-known/acme-challenge/ {
+		root /var/www/html;
+		try_files $uri =404;
+	}
+
+	# 不做任何补斜杠 / 大小写归一 / 跳转，避免 301 默认页泄露指纹
+
+	# 5993 不提供控制台（控制台只在 8443）：显式 444，避免落到根路径代理被转发到 3200
+	location = /console {
+		return 444;
+	}
+	location /console/ {
+		return 444;
+	}
+
+	# ==================== 未声明路径一律静默断开 ====================
+	# 白名单之外的所有路径（含根路径 /）返回 444，不泄露任何页面指纹。
+	# 原根路径代理 <OTHER_APP_A_HOST>:3200 已按白名单要求移除。
+	location / {
+		return 444;
+	}
+
+	# ==================== STATIC-ASSET-FALLBACK ====================
+	# 锅炉平台/新电物联原本按「根路径」部署，webpack 会在运行时动态拼接
+	# /static/js/chunk-xxx.js 之类的懒加载路径，sub_filter 无法 100% 改写。
+	# 这里只放行静态资源目录本身（正则 location 优先于前缀 location /）。
+	location ~ ^/(static|js|html)/ {
+		limit_req zone=req_static burst=1200 nodelay;
+		proxy_pass http://<OTHER_APP_B_HOST>:8118;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		# 覆盖而不是追加：$proxy_add_x_forwarded_for 会把客户端自带的 XFF
+		# 保留在前，上游取第一个即被伪造
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_connect_timeout 10s;
+		proxy_read_timeout 60s;
+	}
+
+	# ==================== 安全控制台 /console/ ====================
+	# 该界面可修改防火墙与 nginx 配置，属于高权限入口。
+	# 已启用：应用内登录 + 登录失败锁定 + 独立严格限流 + 全量操作审计。
+	# 如需进一步收紧，可在本 location 内加：
+	#     allow <LAN_NET>;  deny all;
+	include /etc/nginx/snippets/nc-errors.conf;
+
+	# ==================== 看板 /plm/ ====================
+	# 缺尾斜杠不补全：直接静默断连（阻止 nginx 内置 301 的默认页指纹）
+	location = /plm {
+		return 444;
+	}
+
+	location /plm/ {
+	    # nc-off-proxy
+	    return 444;
+		limit_req zone=req_per_ip burst=120 nodelay;
+		proxy_pass http://<OTHER_APP_A_HOST>:3130/;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header Connection        "";
+
+		proxy_set_header Accept-Encoding "";
+		gzip off;
+
+		sub_filter_once off;
+		sub_filter_types text/css text/javascript application/javascript;
+		sub_filter '/app.js'    '/plm/app.js';
+		sub_filter '/style.css' '/plm/style.css';
+		sub_filter '/api/'      '/plm/api/';
+
+		proxy_hide_header ETag;
+		proxy_hide_header Last-Modified;
+		proxy_hide_header Cache-Control;
+		add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+		include /etc/nginx/snippets/security-headers.conf;
+
+		proxy_connect_timeout 10s;
+		proxy_send_timeout    300s;
+		proxy_read_timeout    300s;
+	}
+
+	# ==================== PLM 接口 /plmapi/ ====================
+	# 缺尾斜杠不补全：直接静默断连（阻止 nginx 内置 301 的默认页指纹）
+	location = /plmapi {
+		return 444;
+	}
+
+	location /plmapi/ {
+	    # nc-off-proxy
+	    return 444;
+		proxy_pass http://<OTHER_APP_A_HOST>:3100/;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+
+		proxy_connect_timeout 10s;
+		proxy_send_timeout    300s;
+		proxy_read_timeout    300s;
+	}
+
+	# ==================== 锅炉智能管控平台 /GL/ ====================
+	# 缺尾斜杠不补全：直接静默断连（阻止 nginx 内置 301 的默认页指纹）
+	location = /GL {
+		return 444;
+	}
+
+	location /GL/ {
+	    # nc-off-proxy
+	    return 444;
+		limit_req zone=req_per_ip burst=250 nodelay;
+		proxy_pass http://<OTHER_APP_B_HOST>:8118/;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header X-Forwarded-Prefix /GL;
+
+		# WebSocket 升级（/GL/mqtt 实时数据必需）
+		proxy_set_header Upgrade    $http_upgrade;
+		proxy_set_header Connection $connection_upgrade;
+		proxy_read_timeout 3600s;
+		proxy_send_timeout 3600s;
+
+		proxy_set_header Accept-Encoding "";
+		gzip off;
+
+		sub_filter_once off;
+		sub_filter_types text/css text/javascript application/javascript;
+		# 静态资源绝对路径
+		sub_filter '/static/'     '/GL/static/';
+		# 注意：不能用裸 '/js/'，它会把 '/static/js/' 误改成 '/static/GL/js/'
+		# 只在明确是根级 /js/ 引用（属性或带引号字符串）时改写
+		sub_filter '=/js/'        '=/GL/js/';
+		sub_filter '"/js/'        '"/GL/js/';
+		sub_filter "'/js/"        "'/GL/js/";
+		sub_filter '/html/'       '/GL/html/';
+		sub_filter '/favicon.ico' '/GL/favicon.ico';
+		# 后端接口
+		sub_filter '/prod-api'    '/GL/prod-api';
+		# Vue Router base 与硬编码跳转（否则 /GL/ 会被路由弹回根路径 -> 444）
+		sub_filter 'base:"/"' 'base:"/GL/"';
+		sub_filter 'location.href="/login"' 'location.href="/GL/login"';
+		sub_filter 'location.href="/index"' 'location.href="/GL/index"';
+		# 硬编码公网地址(不可达)改写为当前访问入口。
+		# 用 $host:$server_port 而不是 $http_host：主机名取自 $host（已由
+		# nc_bad_host 校验），端口取 nginx 实际监听端口，客户端无法伪造。
+		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8118' '$host:$server_port/GL';
+
+		# 改写后的内容与后端 ETag 不再对应，必须屏蔽并强制重新校验，
+		# 否则浏览器会沿用旧的 sub_filter 结果（例如旧的 router base）
+		proxy_hide_header ETag;
+		proxy_hide_header Last-Modified;
+		proxy_hide_header Cache-Control;
+		add_header Cache-Control "no-cache, max-age=0, must-revalidate" always;
+		include /etc/nginx/snippets/security-headers.conf;
+
+		proxy_connect_timeout 10s;
+	}
+
+	# ==================== 新电物联 H5 /GLapi/ ====================
+	# 缺尾斜杠不补全：直接静默断连（阻止 nginx 内置 301 的默认页指纹）
+	location = /GLapi {
+		return 444;
+	}
+
+	location /GLapi/ {
+	    # nc-off-proxy
+	    return 444;
+		limit_req zone=req_per_ip burst=200 nodelay;
+		proxy_pass http://<OTHER_APP_B_HOST>:8119/app/;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header X-Forwarded-Prefix /GLapi;
+
+		proxy_set_header Upgrade    $http_upgrade;
+		proxy_set_header Connection $connection_upgrade;
+		proxy_read_timeout 3600s;
+		proxy_send_timeout 3600s;
+
+		proxy_set_header Accept-Encoding "";
+		gzip off;
+
+		sub_filter_once off;
+		sub_filter_types text/css text/javascript application/javascript;
+		sub_filter '/app/'       '/GLapi/';
+		sub_filter '/prod-api'   '/GL/prod-api';
+		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8118' '$host:$server_port/GL';
+		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8119' '$host:$server_port/GLapi';
+		sub_filter 'base:"/app/"' 'base:"/GLapi/"';
+
+		proxy_redirect ~^http://<OTHER_APP_LEGACY_PUBLIC_IP>:811[89]/app/?(.*)$ /GLapi/$1;
+		proxy_redirect ~^http://<OTHER_APP_B_HOST>:8119/app/?(.*)$ /GLapi/$1;
+
+		# 改写后的内容与后端 ETag 不再对应，必须屏蔽并强制重新校验，
+		# 否则浏览器会沿用旧的 sub_filter 结果（例如旧的 router base）
+		proxy_hide_header ETag;
+		proxy_hide_header Last-Modified;
+		proxy_hide_header Cache-Control;
+		add_header Cache-Control "no-cache, max-age=0, must-revalidate" always;
+		include /etc/nginx/snippets/security-headers.conf;
+
+		proxy_connect_timeout 10s;
+	}
+
+	# ==================== 扩展模板 ====================
+	# location /skydra/ {
+	#     proxy_pass http://<OTHER_APP_A_HOST>:3010/;
+	#     proxy_http_version 1.1;
+	#     proxy_set_header Host              $host;
+	#     proxy_set_header X-Real-IP         $remote_addr;
+	#     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+	#     proxy_connect_timeout 10s;
+	#     proxy_read_timeout    300s;
+	# }
+
+	# ==================== 统一错误页 ====================
+	# 上游 5xx 收敛成一个无信息量的响应，不再原样透出上游堆栈与内网地址
+	location @nc_err {
+		internal;
+		default_type text/plain;
+		return 503 "Service temporarily unavailable\n";
+	}
+
+
+
+
+	location = /gdzc {
+		return 444;
+	}
+	location /gdzc/ {
+	    # nc-off-proxy
+	    return 444;
+		limit_req zone=req_per_ip burst=120 nodelay;
+		proxy_pass http://<OTHER_APP_A_HOST>:9100/;
+		proxy_http_version 1.1;
+		proxy_set_header Host              $host;
+		proxy_set_header X-Real-IP         $remote_addr;
+		proxy_set_header X-Forwarded-For   $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header Connection        "";
+		proxy_set_header Accept-Encoding   "";
+		gzip off;
+		proxy_connect_timeout 10s;
+		proxy_send_timeout    300s;
+		proxy_read_timeout    300s;
+		proxy_set_header X-Forwarded-Prefix /gdzc;
+
+		# 注入 HTML <base> 标签，给 Vue Router 一个权威的 base（mne() 会读它）
+		sub_filter '<head>' '<head><base href="/gdzc/"/>';
+		sub_filter_once off;
+		sub_filter_types text/css text/javascript application/javascript;
+		sub_filter 'src="/assets/' 'src="/gdzc/assets/';
+		sub_filter 'href="/assets/' 'href="/gdzc/assets/';
+		# 接口 baseURL 同样要带前缀，否则 axios 请求落到根路径被 444
+		sub_filter 'baseURL:"/api/v1' 'baseURL:"/gdzc/api/v1';
+		# 改写后内容与上游 ETag 不匹配，必须屏蔽避免缓存旧结果
+		proxy_hide_header ETag;
+		proxy_hide_header Last-Modified;
+
+		# 上游有 CORS 校验：带 Origin/Referer 的跨域请求会被拒（Invalid CORS request）。
+		# 反向代理场景下清除这两个头，让上游视为同源请求。
+		proxy_set_header Origin "";
+		proxy_set_header Referer "";
+		sub_filter 'history:Ine()' 'history:Ine("/gdzc")';
+
+		# 内容被 sub_filter 动态改写（注入 router base），文件名 hash 未变，
+		# 上游的 immutable 长缓存会让浏览器一直用未改写的旧 JS，必须禁用。
+		proxy_hide_header Cache-Control;
+		proxy_hide_header Expires;
+		add_header Cache-Control "no-cache, must-revalidate" always;
+		# 上游 immutable 缓存导致浏览器沿用旧 JS（无 router base），给资源 URL 加版本参数强制重新下载。
+		sub_filter 'index-CkF2USJC.js"' 'index-CkF2USJC.js?v=2"';
+		sub_filter 'index-CArxqkuo.css"' 'index-CArxqkuo.css?v=2"';
+	}
+
+
+
+
+
+}
+
+
