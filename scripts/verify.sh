@@ -24,6 +24,20 @@ check_status() {
   fi
 }
 
+check_post_json() {
+  local desc="$1" path="$2" payload="$3" needle="$4"
+  local code body
+  code=$(curl -sS -o /tmp/k3native_post.$$ -w '%{http_code}' --max-time 8 -X POST -H 'Content-Type: application/json' -d "$payload" "$BASE$path" 2>/dev/null)
+  body=$(cat /tmp/k3native_post.$$ 2>/dev/null)
+  rm -f /tmp/k3native_post.$$
+  if [ "$code" = "200" ] && echo "$body" | grep -q "$needle"; then
+    echo "[PASS] $desc (POST $path -> 200, body 含 $needle)"
+  else
+    echo "[FAIL] $desc (POST $path -> $code, body 缺 $needle)"
+    FAIL=1
+  fi
+}
+
 check_headers_and_body() {
   local path="$1"
   local hdr body
@@ -60,6 +74,8 @@ check_status "公共 mobile JS"      "/K3Cloud/js/mobile/jquery/jquery.min.js" "
 check_status "Mobile3rdPort 登录态" "/K3Cloud/Kingdee.BOS.Web.HTML.Mobile.Mobile3rdPort.IsLoginVaildCookieTip,Kingdee.BOS.Web.HTML.kdma" "200"
 check_status "xmobile handler(POST)" "/K3Cloud/xmobile/XMobileHandler.ashx" "200" "POST"
 check_status "xmobile common handler" "/K3Cloud/xmobile/XMobileCommonHandler.ashx" "200"
+check_status "登录页 数据中心列表" "/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.MCService.GetDataCenterList.common.kdsvc" "200"
+check_post_json "登录页 登录语言列表" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterLoginLanguages.common.kdsvc" '{"dbId":"<DC_ID>","clientLCName":"zh-CN"}' "LocaleId"
 check_status "云之家校验 GetDataCenterList" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterList.common.kdsvc" "200"
 check_status "云之家校验 GetProductVersion" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DataCenterService.GetProductVersion.common.kdsvc" "200"
 check_status "云之家校验 GetProductEdition" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DataCenterService.GetProductEdition.common.kdsvc" "200"
