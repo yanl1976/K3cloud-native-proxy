@@ -86,10 +86,11 @@ server {
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
 
-	# 4) 登录语言 + 云之家版本/登录校验接口（精确路径，.kdsvc）
-	#    已移除两个 GetDataCenterList（MCService / AccountService）：匿名调用会返回
-	#    数据中心列表（含测试数据中心信息），2027-01-01 按要求收口以观察影响。
-	location ~* ^/K3cloud/Kingdee\.(BOS\.ServiceFacade\.ServicesStub\.Account\.AccountService\.GetDataCenterLoginLanguages|BOS\.ServiceFacade\.ServicesStub\.DataCenterService\.(GetProductVersion|GetProductEdition)|BOS\.WebApi\.ServicesStub\.AuthService\.ValidateUser|K3\.Mobile\.WebApi\.ServicesStub\.Services\.LightAppMsgService\.InitLightAppConfig)\.common\.kdsvc$ {
+	# 4) 登录页数据中心/语言 + 云之家数据中心校验/登录校验接口（精确路径，.kdsvc）
+	#    2027-01-01 曾收口两个 GetDataCenterList（MCService / AccountService）以隐藏
+	#    测试数据中心信息；但云之家「数据中心」检索 http://<PUBLIC_DOMAIN>:5993/K3Cloud/
+	#    正是调用这两个接口（444 导致检索不到），2027-01-01 23:05 恢复。
+	location ~* ^/K3cloud/Kingdee\.(BOS\.WebApi\.ServicesStub\.MCService\.GetDataCenterList|BOS\.ServiceFacade\.ServicesStub\.Account\.AccountService\.(GetDataCenterList|GetDataCenterLoginLanguages)|BOS\.ServiceFacade\.ServicesStub\.DataCenterService\.(GetProductVersion|GetProductEdition)|BOS\.WebApi\.ServicesStub\.AuthService\.ValidateUser|K3\.Mobile\.WebApi\.ServicesStub\.Services\.LightAppMsgService\.InitLightAppConfig)\.common\.kdsvc$ {
 		proxy_pass http://<UPSTREAM_IP>:8899;
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
