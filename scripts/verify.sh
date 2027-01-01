@@ -8,19 +8,44 @@ FAIL=0
 
 check_status() {
   local desc="$1" path="$2" expect="$3" method="${4:-GET}"
-  local code
+  local code rc
   if [ "$method" = "POST" ]; then
     # IIS 对没有 Content-Length 的 POST 返回 411，必须用 -d '' 带上空 body
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST -d '' "$BASE$path" 2>/dev/null)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST -d '' "$BASE$path" 2>/dev/null); rc=$?
   else
-    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X "$method" "$BASE$path" 2>/dev/null)
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X "$method" "$BASE$path" 2>/dev/null); rc=$?
   fi
-  # 444 会直接断连，curl 状态码记为 000
-  if [ "$code" = "$expect" ] || { [ "$expect" = "444" ] && [ "$code" = "000" ]; }; then
-    echo "[PASS] $desc ($method $path -> $code)"
+  # 444 是 nginx 直接断开连接：curl 记录 code=000 且退出码为接收阶段被
+  # 断开（实测 curl 8.5 为 52 或 56），不能把超时(28)/连接失败(7) 等异常
+  # 也当成 444 通过（审计 K7）。
+  local ok=0
+  if [ "$expect" = "444" ]; then
+    [ "$code" = "000" ] && { [ "$rc" = "52" ] || [ "$rc" = "56" ]; } && ok=1
   else
-    echo "[FAIL] $desc ($method $path -> $code, expect $expect)"
+    [ "$code" = "$expect" ] && [ "$rc" = "0" ] && ok=1
+  fi
+  if [ "$ok" = "1" ]; then
+    echo "[PASS] $desc ($method $path -> $code rc=$rc)"
+  else
+    echo "[FAIL] $desc ($method $path -> $code rc=$rc, expect $expect)"
     FAIL=1
+  fi
+}
+
+check_host() {
+  local desc="$1" host="$2" path="$3" expect="$4"
+  local code rc
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -H "Host: $host" "$BASE$path" 2>/dev/null); rc=$?
+  if [ "$expect" = "444" ]; then
+    if [ "$code" = "000" ] && { [ "$rc" = "52" ] || [ "$rc" = "56" ]; }; then
+      echo "[PASS] $desc (Host: $host -> 444)"
+    else
+      echo "[FAIL] $desc (Host: $host -> $code rc=$rc, expect 444)"; FAIL=1
+    fi
+  elif [ "$code" = "$expect" ] && [ "$rc" = "0" ]; then
+    echo "[PASS] $desc (Host: $host -> $code)"
+  else
+    echo "[FAIL] $desc (Host: $host -> $code rc=$rc, expect $expect)"; FAIL=1
   fi
 }
 
@@ -93,8 +118,32 @@ echo "== 响应头与地址改写 =="
 check_headers_and_body "/K3Cloud/xmobile/index.html"
 check_headers_and_body "/K3Cloud/mobile/k3cloud.html?entryrole=XT"
 
+echo "== 辨识标识注入范围（K1） =="
+BODY_HTML=$(curl -s --max-time 8 "$BASE/K3Cloud/xmobile/index.html" 2>/dev/null)
+BODY_JS=$(curl -s --max-time 8 "$BASE/K3Cloud/xmobile/static/js/app.js" 2>/dev/null)
+if echo "$BODY_HTML" | grep -q 'nc5993badge'; then
+  echo "[PASS] HTML 入口含绿色圆点标识"
+else
+  echo "[FAIL] HTML 入口缺少绿色圆点标识"; FAIL=1
+fi
+if echo "$BODY_JS" | grep -q 'nc5993badge'; then
+  echo "[FAIL] JS 响应被注入了绿色圆点标识"; FAIL=1
+else
+  echo "[PASS] JS 响应未注入圆点标识"
+fi
+
+echo "== Host 白名单（P0-2） =="
+check_host "业务域名 Host 放行" "<PUBLIC_DOMAIN>:5993" "/K3Cloud/xmobile/index.html" "200"
+check_host "本机调试 Host 放行" "127.0.0.1:5993" "/K3Cloud/xmobile/index.html" "200"
+check_host "任意域名 Host 拒绝" "evil.test:5993" "/K3Cloud/xmobile/index.html" "400"
+check_host "非法字符 Host 拒绝" 'evil"host:5993' "/K3Cloud/xmobile/index.html" "400"
+
 echo "== 方法限制 =="
 check_status "DELETE 应断开"       "/K3Cloud/xmobile/index.html" "444" "DELETE"
+
+echo "== 非白名单路径补充 =="
+check_status "非白名单 kdsvc POST" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DynamicForm.DynamicFormService.Call.common.kdsvc" "444" "POST"
+check_status "编码目录穿越"        "/K3Cloud/%2e%2e/" "444"
 
 if [ "$FAIL" -ne 0 ]; then
   echo "RESULT: FAIL"

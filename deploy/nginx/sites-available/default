@@ -21,7 +21,9 @@ server {
 
 	server_tokens off;
 
-	access_log /var/log/nginx/plm-web.access.log;
+	# 日志使用 nc_access 格式（00-security.conf 定义）：
+	# 与默认 combined 结构一致，仅把 query 中的 ticket=... 脱敏为 REDACTED（审计 K10）
+	access_log /var/log/nginx/plm-web.access.log nc_access;
 
 	error_log  /var/log/nginx/plm-web.error.log;
 
@@ -44,8 +46,10 @@ server {
 		return 444;
 	}
 
-	# Host 头合法性校验：$http_host 会进入上游 Host 与 sub_filter 替换内容，
-	# 含引号/尖括号/空白时可造成内容注入，直接拒绝。
+	# Host 白名单校验（审计 P0-2）：
+	# $http_host 会进入上游 Host 与 sub_filter/proxy_redirect 替换内容，
+	# 仅允许 00-security.conf 白名单中的业务域名与本机/内网调试地址，
+	# 其余（含 evil.test 等任意合法域名、带引号等非法字符）一律 400。
 	if ($nc_bad_host) {
 		return 400;
 	}
@@ -133,6 +137,8 @@ server {
 	# /static/js/chunk-xxx.js 之类的懒加载路径，sub_filter 无法 100% 改写。
 	# 这里只放行静态资源目录本身（正则 location 优先于前缀 location /）。
 	location ~ ^/(static|js|html)/ {
+	    # nc-off-proxy
+	    return 444;
 		limit_req zone=req_static burst=1200 nodelay;
 		proxy_pass http://<OTHER_APP_B_HOST>:8118;
 		proxy_http_version 1.1;

@@ -30,11 +30,13 @@
 | --- | --- |
 | `deploy/nginx/sites-available/default` | <PROXY_LAN_IP> `/etc/nginx/sites-available/default` 参考快照：5993 server 块内 4 条 `/K3cloud/` 标准代理 location（内联 `proxy_pass`），以及 `location / { return 444; }` |
 | `deploy/nginx/snippets/k3cloud-native-proxy.conf` | 反代公共参数：方法限制、响应头处理、内网地址改写、限流（不含 `proxy_pass`） |
-| `deploy/nginx/snippets/k3cloud-native-headers.conf` | 允许云之家 WebView/iframe 嵌入的响应头 |
-| `scripts/verify.sh` | 冒烟验证（白名单/非白名单/响应头/地址改写/方法限制） |
+| `deploy/nginx/snippets/k3cloud-native-headers.conf` | 允许云之家 WebView/iframe 嵌入的响应头与统一 `Cache-Control: no-cache` |
+| `deploy/nginx/conf.d/00-security.conf` | 全局安全配置：Host 白名单（P0-2）、UA 拦截、限流 zone、绿色圆点注入 map（K1）、`ticket=` 日志脱敏 `nc_access`（K10） |
+| `scripts/verify.sh` | 冒烟验证（白名单/非白名单/响应头/地址改写/方法限制/圆点注入范围/Host 白名单/444 退出码判定） |
 | `docs/路径白名单与证据.md` | 白名单逐条依据与统计 |
 | `docs/方案设计与差异.md` | 与旧中转方案对比、风险与待验证项 |
 | `docs/部署与回滚.md` | 5993 实际部署记录、备份/回滚、真机验证清单 |
+| `docs/交叉验证安全审计报告.md` | 2026-12-31 交叉审计结论与 2027-01-01 修复状态逐项对照 |
 
 ## 关键事实（2026-12-31 只读核对 + 11:55 部署）
 
@@ -45,7 +47,8 @@
 - 网关只映射 5993，因此未使用 5994 测试站点。2026-12-31 下午已将白名单改造为 **4 条标准可管理代理 location**，直接写在 5993 server 块内（扩展名/敏感路径正则**之前**），每条 location 内联 `proxy_pass http://<UPSTREAM_IP>:8899;` 并 `include /etc/nginx/snippets/k3cloud-native-proxy.conf;`；nginx-console「反向代理（内网端口）」可识别并逐条关闭/启用/编辑/删除。
 - 原 `/etc/nginx/snippets/k3cloud-native-routes.conf` 已删除（内容并入上述 4 条 location）；<PROXY_LAN_IP> 上 8899 server 块及 `proxy_pass` 相关配置已全部剔除；白名单之外的路径（含根路径 `/`）统一由 `location / { return 444; }` 静默断开。
 - 2026-12-31 15:00 改造后 `scripts/verify.sh http://127.0.0.1:5993` 结果 **RESULT: PASS**（白名单 16 项、非白名单 5 项、响应头/地址改写、DELETE 方法限制全部通过）。
-- 8899 公网 DNAT 映射暂未撤销（用户决定：反代验证稳定后再撤）；公网 `<PUBLIC_DOMAIN>:8899` 目前仍直连内网 IIS。
+- 8899 公网 DNAT 映射暂未撤销（用户决定：反代验证稳定后再撤）；公网 `<PUBLIC_DOMAIN>:8899` 目前仍直连内网 IIS（P0-1 是当前剩余暴露面）。
+- 2027-01-01 安全加固：Host 白名单（非白名单 Host 返回 400）、绿色圆点仅注入 HTML 页面且脚本改为一次性重试、location 级错误页补齐（400/401/403/405/429 + 5xx）、`ticket=` 访问日志脱敏为 `REDACTED`、统一 `Cache-Control: no-cache` 并隐藏上游 `ETag/Last-Modified/Expires/Cache-Control`；`scripts/verify.sh` 修正 444 判定（仅接受 curl rc 52/56）并新增 Host 白名单、圆点注入范围与目录穿越用例。详见 `docs/交叉验证安全审计报告.md`「修复状态」一节。
 
 ## 下一步
 
