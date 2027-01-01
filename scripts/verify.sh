@@ -77,6 +77,11 @@ check_headers_and_body() {
   if echo "$hdr" | grep -qi '^X-Frame-Options: DENY'; then
     echo "[FAIL] $path 仍含上游 X-Frame-Options: DENY"; FAIL=1
   fi
+  if echo "$hdr" | grep -qi '^Content-Security-Policy:.*frame-ancestors'; then
+    echo "[PASS] $path 含 CSP frame-ancestors"
+  else
+    echo "[FAIL] $path 缺少 CSP frame-ancestors"; FAIL=1
+  fi
   if echo "$hdr" | grep -qi '^Server:'; then
     echo "[FAIL] $path 仍含 Server 响应头"; echo "$hdr" | grep -i '^Server:'; FAIL=1
   else
