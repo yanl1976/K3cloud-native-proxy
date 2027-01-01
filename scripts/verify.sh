@@ -104,9 +104,7 @@ check_status "公共 mobile JS"      "/K3Cloud/js/mobile/jquery/jquery.min.js" "
 check_status "Mobile3rdPort 登录态" "/K3Cloud/Kingdee.BOS.Web.HTML.Mobile.Mobile3rdPort.IsLoginVaildCookieTip,Kingdee.BOS.Web.HTML.kdma" "200"
 check_status "xmobile handler(POST)" "/K3Cloud/xmobile/XMobileHandler.ashx" "200" "POST"
 check_status "xmobile common handler" "/K3Cloud/xmobile/XMobileCommonHandler.ashx" "200"
-check_status "登录页 数据中心列表" "/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.MCService.GetDataCenterList.common.kdsvc" "200"
 check_post_json "登录页 登录语言列表" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterLoginLanguages.common.kdsvc" '{"dbId":"<DC_ID>","clientLCName":"zh-CN"}' "LocaleId"
-check_status "云之家校验 GetDataCenterList" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterList.common.kdsvc" "200"
 check_status "云之家校验 GetProductVersion" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DataCenterService.GetProductVersion.common.kdsvc" "200"
 check_status "云之家校验 GetProductEdition" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DataCenterService.GetProductEdition.common.kdsvc" "200"
 check_status "云之家校验 ValidateUser" "/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.AuthService.ValidateUser.common.kdsvc" "200"
@@ -149,6 +147,8 @@ check_status "DELETE 应断开"       "/K3Cloud/xmobile/index.html" "444" "DELET
 echo "== 非白名单路径补充 =="
 check_status "非白名单 kdsvc POST" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DynamicForm.DynamicFormService.Call.common.kdsvc" "444" "POST"
 check_status "编码目录穿越"        "/K3Cloud/%2e%2e/" "444"
+check_status "数据中心列表 MCService 已收口" "/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.MCService.GetDataCenterList.common.kdsvc" "444"
+check_status "数据中心列表 AccountService 已收口" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterList.common.kdsvc" "444"
 
 if [ "$FAIL" -ne 0 ]; then
   echo "RESULT: FAIL"
