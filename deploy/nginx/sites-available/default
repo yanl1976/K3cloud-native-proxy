@@ -1,11 +1,11 @@
 ##
 # 统一反向代理入口
 #
-#   /plm/     -> 看板            <OTHER_APP_A_HOST>:3130
-#   /plmapi/  -> PLM 接口        <OTHER_APP_A_HOST>:3100
-#   /GL/      -> 锅炉智能管控平台  <OTHER_APP_B_HOST>:8118
-#   /GLapi/   -> 新电物联 H5      <OTHER_APP_B_HOST>:8119 (后端 /app/)
-#   /K3cloud/ -> 星空移动审批页白名单  <UPSTREAM_IP>:8899 (见下方 4 条标准代理)
+#   /plm/     -> 看板            {{OTHER_APP_A_HOST}}:3130
+#   /plmapi/  -> PLM 接口        {{OTHER_APP_A_HOST}}:3100
+#   /GL/      -> 锅炉智能管控平台  {{OTHER_APP_B_HOST}}:8118
+#   /GLapi/   -> 新电物联 H5      {{OTHER_APP_B_HOST}}:8119 (后端 /app/)
+#   /K3cloud/ -> 星空移动审批页白名单  {{UPSTREAM_IP}}:{{UPSTREAM_PORT}} (见下方 4 条标准代理)
 #
 # 安全策略：
 #   1) 只放行白名单路径；/console/ 与未声明路径一律 return 444（控制台只在 8443）
@@ -72,35 +72,35 @@ server {
 	# ==================== 星空原生移动审批页白名单反代（标准可管理代理） ====================
 	# 必须在下面的扩展名/敏感路径正则 location 之前声明，
 	# 否则 /K3Cloud/mobile/dForm.aspx 会先被 aspx 正则拦截为 444。
-	# 每个 location 直接内联 proxy_pass（上游 <UPSTREAM_IP>:8899），
+	# 每个 location 直接内联 proxy_pass（上游 {{UPSTREAM_IP}}:{{UPSTREAM_PORT}}），
 	# nginx-console「反向代理（内网端口）」据此识别，可逐条关闭/启用/编辑/删除；
 	# 其余反代参数统一在 snippets/k3cloud-native-proxy.conf 中维护。
 	# 白名单依据见 K3cloud-native-proxy 仓库 docs/路径白名单与证据.md。
 
 	# 1) 页面入口：xmobile 新框架 + mobile 旧框架（含 k3cloud.html / dForm.aspx / Handler）
 	location ~* ^/K3cloud/(xmobile|mobile)/ {
-		proxy_pass http://<UPSTREAM_IP>:8899;
+		proxy_pass http://{{UPSTREAM_IP}}:{{UPSTREAM_PORT}};
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
 
 	# 2) 公共静态资源：js/mobile、images/mobile、images/biz
 	location ~* ^/K3cloud/(js/mobile|images/(mobile|biz))/ {
-		proxy_pass http://<UPSTREAM_IP>:8899;
+		proxy_pass http://{{UPSTREAM_IP}}:{{UPSTREAM_PORT}};
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
 
 	# 3) 移动平台登录态/路由两个 .kdma 接口（精确路径）
 	location ~* ^/K3cloud/Kingdee\.BOS\.Web\.HTML\.Mobile\.Mobile3rdPort\.(IsLoginVaildCookieTip|GetTranferRouteInfo),Kingdee\.BOS\.Web\.HTML\.kdma$ {
-		proxy_pass http://<UPSTREAM_IP>:8899;
+		proxy_pass http://{{UPSTREAM_IP}}:{{UPSTREAM_PORT}};
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
 
 	# 4) 登录页数据中心/语言 + 云之家数据中心校验/登录校验接口（精确路径，.kdsvc）
 	#    2027-01-01 曾收口两个 GetDataCenterList（MCService / AccountService）以隐藏
-	#    测试数据中心信息；但云之家「数据中心」检索 http://<PUBLIC_DOMAIN>:5993/K3Cloud/
+	#    测试数据中心信息；但云之家「数据中心」检索 http://{{PUBLIC_DOMAIN}}:5993/K3Cloud/
 	#    正是调用这两个接口（444 导致检索不到），2027-01-01 23:05 恢复。
 	location ~* ^/K3cloud/Kingdee\.(BOS\.WebApi\.ServicesStub\.MCService\.GetDataCenterList|BOS\.ServiceFacade\.ServicesStub\.Account\.AccountService\.(GetDataCenterList|GetDataCenterLoginLanguages)|BOS\.ServiceFacade\.ServicesStub\.DataCenterService\.(GetProductVersion|GetProductEdition)|BOS\.WebApi\.ServicesStub\.AuthService\.ValidateUser|K3\.Mobile\.WebApi\.ServicesStub\.Services\.LightAppMsgService\.InitLightAppConfig)\.common\.kdsvc$ {
-		proxy_pass http://<UPSTREAM_IP>:8899;
+		proxy_pass http://{{UPSTREAM_IP}}:{{UPSTREAM_PORT}};
 		include /etc/nginx/snippets/k3cloud-native-proxy.conf;
 	}
 
@@ -139,7 +139,7 @@ server {
 
 	# ==================== 未声明路径一律静默断开 ====================
 	# 白名单之外的所有路径（含根路径 /）返回 444，不泄露任何页面指纹。
-	# 原根路径代理 <OTHER_APP_A_HOST>:3200 已按白名单要求移除。
+	# 原根路径代理 {{OTHER_APP_A_HOST}}:3200 已按白名单要求移除。
 	location / {
 		return 444;
 	}
@@ -152,7 +152,7 @@ server {
 	    # nc-off-proxy
 	    return 444;
 		limit_req zone=req_static burst=1200 nodelay;
-		proxy_pass http://<OTHER_APP_B_HOST>:8118;
+		proxy_pass http://{{OTHER_APP_B_HOST}}:8118;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;
@@ -167,7 +167,7 @@ server {
 	# 该界面可修改防火墙与 nginx 配置，属于高权限入口。
 	# 已启用：应用内登录 + 登录失败锁定 + 独立严格限流 + 全量操作审计。
 	# 如需进一步收紧，可在本 location 内加：
-	#     allow <LAN_NET>;  deny all;
+	#     allow {{LAN_NET}};  deny all;
 	include /etc/nginx/snippets/nc-errors.conf;
 
 	# ==================== 看板 /plm/ ====================
@@ -180,7 +180,7 @@ server {
 	    # nc-off-proxy
 	    return 444;
 		limit_req zone=req_per_ip burst=120 nodelay;
-		proxy_pass http://<OTHER_APP_A_HOST>:3130/;
+		proxy_pass http://{{OTHER_APP_A_HOST}}:3130/;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;
@@ -217,7 +217,7 @@ server {
 	location /plmapi/ {
 	    # nc-off-proxy
 	    return 444;
-		proxy_pass http://<OTHER_APP_A_HOST>:3100/;
+		proxy_pass http://{{OTHER_APP_A_HOST}}:3100/;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;
@@ -239,7 +239,7 @@ server {
 	    # nc-off-proxy
 	    return 444;
 		limit_req zone=req_per_ip burst=250 nodelay;
-		proxy_pass http://<OTHER_APP_B_HOST>:8118/;
+		proxy_pass http://{{OTHER_APP_B_HOST}}:8118/;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;
@@ -276,7 +276,7 @@ server {
 		# 硬编码公网地址(不可达)改写为当前访问入口。
 		# 用 $host:$server_port 而不是 $http_host：主机名取自 $host（已由
 		# nc_bad_host 校验），端口取 nginx 实际监听端口，客户端无法伪造。
-		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8118' '$host:$server_port/GL';
+		sub_filter '{{OTHER_APP_LEGACY_PUBLIC_IP}}:8118' '$host:$server_port/GL';
 
 		# 改写后的内容与后端 ETag 不再对应，必须屏蔽并强制重新校验，
 		# 否则浏览器会沿用旧的 sub_filter 结果（例如旧的 router base）
@@ -299,7 +299,7 @@ server {
 	    # nc-off-proxy
 	    return 444;
 		limit_req zone=req_per_ip burst=200 nodelay;
-		proxy_pass http://<OTHER_APP_B_HOST>:8119/app/;
+		proxy_pass http://{{OTHER_APP_B_HOST}}:8119/app/;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;
@@ -319,12 +319,12 @@ server {
 		sub_filter_types text/css text/javascript application/javascript;
 		sub_filter '/app/'       '/GLapi/';
 		sub_filter '/prod-api'   '/GL/prod-api';
-		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8118' '$host:$server_port/GL';
-		sub_filter '<OTHER_APP_LEGACY_PUBLIC_IP>:8119' '$host:$server_port/GLapi';
+		sub_filter '{{OTHER_APP_LEGACY_PUBLIC_IP}}:8118' '$host:$server_port/GL';
+		sub_filter '{{OTHER_APP_LEGACY_PUBLIC_IP}}:8119' '$host:$server_port/GLapi';
 		sub_filter 'base:"/app/"' 'base:"/GLapi/"';
 
-		proxy_redirect ~^http://<OTHER_APP_LEGACY_PUBLIC_IP>:811[89]/app/?(.*)$ /GLapi/$1;
-		proxy_redirect ~^http://<OTHER_APP_B_HOST>:8119/app/?(.*)$ /GLapi/$1;
+		proxy_redirect ~^http://{{OTHER_APP_LEGACY_PUBLIC_IP_ESC}}:811[89]/app/?(.*)$ /GLapi/$1;
+		proxy_redirect ~^http://{{OTHER_APP_B_HOST_ESC}}:8119/app/?(.*)$ /GLapi/$1;
 
 		# 改写后的内容与后端 ETag 不再对应，必须屏蔽并强制重新校验，
 		# 否则浏览器会沿用旧的 sub_filter 结果（例如旧的 router base）
@@ -339,7 +339,7 @@ server {
 
 	# ==================== 扩展模板 ====================
 	# location /skydra/ {
-	#     proxy_pass http://<OTHER_APP_A_HOST>:3010/;
+	#     proxy_pass http://{{OTHER_APP_A_HOST}}:3010/;
 	#     proxy_http_version 1.1;
 	#     proxy_set_header Host              $host;
 	#     proxy_set_header X-Real-IP         $remote_addr;
@@ -366,7 +366,7 @@ server {
 	    # nc-off-proxy
 	    return 444;
 		limit_req zone=req_per_ip burst=120 nodelay;
-		proxy_pass http://<OTHER_APP_A_HOST>:9100/;
+		proxy_pass http://{{OTHER_APP_A_HOST}}:9100/;
 		proxy_http_version 1.1;
 		proxy_set_header Host              $host;
 		proxy_set_header X-Real-IP         $remote_addr;

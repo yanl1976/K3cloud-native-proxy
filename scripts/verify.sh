@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # 星空原生审批页 nginx 反代 —— 冒烟验证
 # 用法：bash scripts/verify.sh http://127.0.0.1:5993
+# 可选环境变量：
+#   VERIFY_PUBLIC_HOST  业务域名 Host（形如 host 或 host:5993），用于「业务域名 Host 放行」用例；
+#                       未设置时尝试从本机 /etc/nginx/conf.d/00-security.conf 的 Host 白名单自动读取，
+#                       仍无法确定则跳过该用例。真实域名不写入仓库。
 set -u
 
 BASE="${1:-http://127.0.0.1:5993}"
@@ -87,10 +91,10 @@ check_headers_and_body() {
   else
     echo "[PASS] $path 无 Server 响应头"
   fi
-  if echo "$body" | grep -q '<UPSTREAM_IP>'; then
-    echo "[FAIL] $path 响应体仍含内网地址 <UPSTREAM_IP>"; FAIL=1
+  if echo "$body" | grep -Eq '([^0-9]|^)(10\.|192\.168\.|198\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}'; then
+    echo "[FAIL] $path 响应体仍含内网地址"; FAIL=1
   else
-    echo "[PASS] $path 响应体无内网地址 <UPSTREAM_IP>"
+    echo "[PASS] $path 响应体无内网地址"
   fi
 }
 
@@ -104,7 +108,7 @@ check_status "公共 mobile JS"      "/K3Cloud/js/mobile/jquery/jquery.min.js" "
 check_status "Mobile3rdPort 登录态" "/K3Cloud/Kingdee.BOS.Web.HTML.Mobile.Mobile3rdPort.IsLoginVaildCookieTip,Kingdee.BOS.Web.HTML.kdma" "200"
 check_status "xmobile handler(POST)" "/K3Cloud/xmobile/XMobileHandler.ashx" "200" "POST"
 check_status "xmobile common handler" "/K3Cloud/xmobile/XMobileCommonHandler.ashx" "200"
-check_post_json "登录页 登录语言列表" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterLoginLanguages.common.kdsvc" '{"dbId":"<DC_ID>","clientLCName":"zh-CN"}' "LocaleId"
+check_post_json "登录页 登录语言列表" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterLoginLanguages.common.kdsvc" '{"dbId":"","clientLCName":"zh-CN"}' "LocaleId"
 check_status "登录页 数据中心列表(MCService)" "/K3Cloud/Kingdee.BOS.WebApi.ServicesStub.MCService.GetDataCenterList.common.kdsvc" "200"
 check_status "云之家数据中心检索(AccountService)" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.Account.AccountService.GetDataCenterList.common.kdsvc" "200"
 check_status "云之家校验 GetProductVersion" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DataCenterService.GetProductVersion.common.kdsvc" "200"
@@ -117,7 +121,7 @@ check_status "根路径"              "/" "444"
 check_status "K3Cloud 根"          "/K3Cloud/" "444"
 check_status "WebAPI kdsvc"        "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DynamicForm.DynamicFormService.Call.common.kdsvc" "444"
 check_status "K3CloudApp"          "/K3CloudApp/" "444"
-check_status "旧中转 health"       "/api/health" "444"
+check_status "历史接口路径 health" "/api/health" "444"
 
 echo "== 响应头与地址改写 =="
 check_headers_and_body "/K3Cloud/xmobile/index.html"
@@ -138,7 +142,22 @@ else
 fi
 
 echo "== Host 白名单（P0-2） =="
-check_host "业务域名 Host 放行" "<PUBLIC_DOMAIN>:5993" "/K3Cloud/xmobile/index.html" "200"
+PUBLIC_HOST="${VERIFY_PUBLIC_HOST:-}"
+if [ -z "$PUBLIC_HOST" ] && [ -r /etc/nginx/conf.d/00-security.conf ]; then
+  PUBLIC_HOST=$(awk '
+    /map \$http_host \$nc_bad_host/ { f=1; next }
+    f && /^}/ { exit }
+    f && $2 == "0;" {
+      h = $1
+      gsub(/"/, "", h)
+      if (h != "" && h !~ /^(127\.|localhost|\[::1\])/) { print h; exit }
+    }' /etc/nginx/conf.d/00-security.conf 2>/dev/null)
+fi
+if [ -n "$PUBLIC_HOST" ]; then
+  check_host "业务域名 Host 放行" "$PUBLIC_HOST" "/K3Cloud/xmobile/index.html" "200"
+else
+  echo "[SKIP] 业务域名 Host 放行（未设置 VERIFY_PUBLIC_HOST，且本机无 Host 白名单可读取）"
+fi
 check_host "本机调试 Host 放行" "127.0.0.1:5993" "/K3Cloud/xmobile/index.html" "200"
 check_host "任意域名 Host 拒绝" "evil.test:5993" "/K3Cloud/xmobile/index.html" "400"
 check_host "非法字符 Host 拒绝" 'evil"host:5993' "/K3Cloud/xmobile/index.html" "400"
