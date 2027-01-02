@@ -150,6 +150,15 @@ echo "== 非白名单路径补充 =="
 check_status "非白名单 kdsvc POST" "/K3Cloud/Kingdee.BOS.ServiceFacade.ServicesStub.DynamicForm.DynamicFormService.Call.common.kdsvc" "444" "POST"
 check_status "编码目录穿越"        "/K3Cloud/%2e%2e/" "444"
 
+echo "== 请求特征过滤（2027-01-02 阶段1） =="
+check_status "敏感文件名 web.config"   "/K3Cloud/xmobile/web.config" "444"
+check_status "敏感文件名 .env"         "/K3Cloud/xmobile/.env" "444"
+check_status "备份文件名 index.html.bak" "/K3Cloud/xmobile/index.html.bak" "444"
+check_status "未知扩展名 k3cloud.htmlX"  "/K3Cloud/mobile/k3cloud.htmlX" "444"
+check_status "目录路径(无文件名)"       "/K3Cloud/xmobile/" "444"
+check_status "静态资源 POST 拒绝"       "/K3Cloud/xmobile/static/js/app.js" "444" "POST"
+check_status "PUT 方法拒绝"             "/K3Cloud/xmobile/index.html" "444" "PUT"
+
 if [ "$FAIL" -ne 0 ]; then
   echo "RESULT: FAIL"
   exit 1

@@ -25,6 +25,9 @@ server {
 	# 与默认 combined 结构一致，仅把 query 中的 ticket=... 脱敏为 REDACTED（审计 K10）
 	access_log /var/log/nginx/plm-web.access.log nc_access;
 
+	# 请求特征过滤命中（444）单独记一份，便于观察是否误伤（2027-01-02）
+	access_log /var/log/nginx/5993-filter-observe.log nc_access if=$nc_filter_deny;
+
 	error_log  /var/log/nginx/plm-web.error.log;
 
 	client_max_body_size 20m;
@@ -42,7 +45,7 @@ server {
 	proxy_intercept_errors on;
 	error_page 500 502 503 504 = @nc_err;
 
-	if ($request_method !~ ^(GET|HEAD|POST|PUT|DELETE|OPTIONS)$) {
+	if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) {
 		return 444;
 	}
 
@@ -59,6 +62,12 @@ server {
 	if ($nc_bad_ua) {
 		return 444;
 	}
+
+	# ==================== 请求特征过滤（2027-01-02） ====================
+	# 仅收敛 4 条 /K3cloud/ 代理中目录前缀的请求形状（扩展名白名单 +
+	# 静态资源只读方法），命中直接 444；server 级方法限制已去掉 PUT/DELETE。
+	# 规则 map 见 /etc/nginx/conf.d/01-request-filter.conf。
+	include /etc/nginx/snippets/5993-request-filter.conf;
 
 	# ==================== 星空原生移动审批页白名单反代（标准可管理代理） ====================
 	# 必须在下面的扩展名/敏感路径正则 location 之前声明，
