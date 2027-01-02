@@ -158,6 +158,9 @@ check_status "未知扩展名 k3cloud.htmlX"  "/K3Cloud/mobile/k3cloud.htmlX" "4
 check_status "目录路径(无文件名)"       "/K3Cloud/xmobile/" "444"
 check_status "静态资源 POST 拒绝"       "/K3Cloud/xmobile/static/js/app.js" "444" "POST"
 check_status "PUT 方法拒绝"             "/K3Cloud/xmobile/index.html" "444" "PUT"
+check_status "PDF 文档扩展名放行(到上游)" "/K3Cloud/mobile/__verify_missing__.pdf" "404"
+check_status "Word 文档扩展名放行(到上游)" "/K3cloud/xmobile/__verify_missing__.docx" "404"
+check_status "PDF 附件 POST 拒绝"       "/K3Cloud/mobile/__verify_missing__.pdf" "444" "POST"
 
 if [ "$FAIL" -ne 0 ]; then
   echo "RESULT: FAIL"
